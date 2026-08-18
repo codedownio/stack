@@ -654,10 +654,26 @@ renderScript ::
   -> [Path Abs File]
   -> GhciScript
 renderScript pkgs mainFile onlyMain extraFiles = do
-  let addPhase = cmdAdd $ S.fromList (map Left allModules ++ addMain)
+  let addPhase = cmdAdd $ S.fromList (map Right allModuleFiles ++ addMain)
       addMain = maybe [] (L.singleton . Right) mainFile
       modulePhase = cmdModule $ S.fromList allModules
       allModules = nubOrd $ concatMap (M.keys . (.modules)) pkgs
+      -- :add is given source files rather than module names. GHC >= 9.14 gives
+      -- GHCi a dedicated 'interactive-session' home unit for :add targets and
+      -- blanks its import path, so a bare module name no longer resolves
+      -- against -i and every :add fails with GHCi-23305. Paths also
+      -- disambiguate the modules reported by checkForDuplicateModules, of which
+      -- only one file can be loaded; the lowest path is taken, matching the
+      -- order in which the corresponding -i directories are passed.
+      --
+      -- Modules whose source needs preprocessing (.hsc, .chs and friends) have
+      -- no path that :add accepts. They are left out of the add phase and
+      -- picked up from the import path, where the preprocessed output sits,
+      -- when a module that imports them is loaded.
+      allModuleFiles = nubOrd $ concatMap
+        (concatMap (take 1 . filter isHaskellSource . M.keys) . M.elems . (.modules))
+        pkgs
+      isHaskellSource fp = any (`L.isSuffixOf` toFilePath fp) [".hs", ".lhs"]
   case getFileTargets pkgs <> extraFiles of
     [] ->
       if onlyMain
